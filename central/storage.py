@@ -107,7 +107,7 @@ def init_db(db_path: Optional[str] = None) -> None:
         CREATE INDEX IF NOT EXISTS idx_readings_device_ts ON readings(device, ts);
         """)
         conn.commit()
-    logger.info("Database initialized at %s", target if 'target' in locals() else DB_PATH)
+    logger.info("Database initialized at %s", db_path or DB_PATH)
 
 
 def insert_event(event: Dict[str, Any], db_path: Optional[str] = None) -> int:
