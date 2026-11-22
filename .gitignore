@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.db
+config/secrets/
+broker/certs/
+firmware/include/secrets.h
+firmware/.pio/
+*.log
+tools/sim_device/state_*.json
+*.pyc
+.pytest_cache/
+*.egg-info/
+dist/
+build/
