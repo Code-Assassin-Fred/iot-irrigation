@@ -1,0 +1,50 @@
+{
+  "detection_stats": {
+    "ABNORMAL_VALUE": {
+      "injected": 0,
+      "detected": 0,
+      "detection_rate_pct": 100.0,
+      "mean_latency_s": 0.0,
+      "max_latency_s": 0.0
+    },
+    "RATE_OF_CHANGE": {
+      "injected": 0,
+      "detected": 0,
+      "detection_rate_pct": 100.0,
+      "mean_latency_s": 0.0,
+      "max_latency_s": 0.0
+    },
+    "UNKNOWN_DEVICE": {
+      "injected": 0,
+      "detected": 0,
+      "detection_rate_pct": 100.0,
+      "mean_latency_s": 0.0,
+      "max_latency_s": 0.0
+    },
+    "REPLAY": {
+      "injected": 0,
+      "detected": 0,
+      "detection_rate_pct": 100.0,
+      "mean_latency_s": 0.0,
+      "max_latency_s": 0.0
+    },
+    "UNAUTHORISED_COMMAND": {
+      "injected": 0,
+      "detected": 0,
+      "detection_rate_pct": 100.0,
+      "mean_latency_s": 0.0,
+      "max_latency_s": 0.0
+    },
+    "TAMPERED_MESSAGE": {
+      "injected": 0,
+      "detected": 0,
+      "detection_rate_pct": 100.0,
+      "mean_latency_s": 0.0,
+      "max_latency_s": 0.0
+    }
+  },
+  "false_positive_rate_pct": 0.0,
+  "total_readings_processed": 0,
+  "total_pump_activations": 0,
+  "total_water_consumed_ml": 0
+}

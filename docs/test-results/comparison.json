@@ -1,0 +1,67 @@
+[
+  {
+    "scenario": "normal",
+    "soil_pct": 55.0,
+    "temp_c": 22.0,
+    "hum_pct": 60.0,
+    "lux": 15000.0,
+    "multi_action": "no_action",
+    "multi_reason": "moisture_adequate (55.0% > 30.0%)",
+    "baseline_action": "no_action",
+    "baseline_reason": "moisture_adequate (55.0% > 30.0%)",
+    "multi_volume_ml": 0.0,
+    "baseline_volume_ml": 0.0
+  },
+  {
+    "scenario": "dry_hot_lowhum",
+    "soil_pct": 28.0,
+    "temp_c": 33.0,
+    "hum_pct": 30.0,
+    "lux": 25000.0,
+    "multi_action": "pump_on",
+    "multi_reason": "soil_dry (28.0% <= threshold 40.0%)",
+    "baseline_action": "pump_on",
+    "baseline_reason": "baseline_soil_low (28.0% <= 30.0%)",
+    "multi_volume_ml": 6.0,
+    "baseline_volume_ml": 6.0
+  },
+  {
+    "scenario": "dry_cool_humid",
+    "soil_pct": 31.0,
+    "temp_c": 18.0,
+    "hum_pct": 85.0,
+    "lux": 5000.0,
+    "multi_action": "no_action",
+    "multi_reason": "moisture_adequate (31.0% > 27.0%)",
+    "baseline_action": "no_action",
+    "baseline_reason": "moisture_adequate (31.0% > 30.0%)",
+    "multi_volume_ml": 0.0,
+    "baseline_volume_ml": 0.0
+  },
+  {
+    "scenario": "wet_hot",
+    "soil_pct": 60.0,
+    "temp_c": 34.0,
+    "hum_pct": 35.0,
+    "lux": 22000.0,
+    "multi_action": "no_action",
+    "multi_reason": "moisture_adequate (60.0% > 40.0%)",
+    "baseline_action": "no_action",
+    "baseline_reason": "moisture_adequate (60.0% > 30.0%)",
+    "multi_volume_ml": 0.0,
+    "baseline_volume_ml": 0.0
+  },
+  {
+    "scenario": "borderline",
+    "soil_pct": 32.0,
+    "temp_c": 31.0,
+    "hum_pct": 35.0,
+    "lux": 22000.0,
+    "multi_action": "pump_on",
+    "multi_reason": "soil_dry (32.0% <= threshold 40.0%)",
+    "baseline_action": "no_action",
+    "baseline_reason": "moisture_adequate (32.0% > 30.0%)",
+    "multi_volume_ml": 6.0,
+    "baseline_volume_ml": 0.0
+  }
+]
