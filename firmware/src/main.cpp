@@ -1,23 +1,28 @@
 /**
- * Secure IoT Smart Irrigation System - ESP32 Firmware
+ * ESP32 Smart Irrigation Node - Reduced Scope Prototype
  *
- * Implements:
- * - Boot counter in NVS flash
- * - Periodic sensor sampling (soil moisture ADC, DHT22, light, ultrasonic distance)
- * - HMAC-SHA256 telemetry signing via mbedTLS
- * - Mutual TLS MQTT client (PubSubClient + WiFiClientSecure)
- * - Strict pump safety limits enforced on-device
- * - Command verification and ack dispatch
- * - Local fail-safe rule execution during network disconnection
+ * Sensors:
+ * - Capacitive Soil Moisture Sensor (Analog ADC1, GPIO34)
+ * - DHT22 Temperature & Humidity Sensor (Digital, GPIO4)
+ * - LDR Light Sensor (Analog ADC1, GPIO35)
+ *
+ * Actuator:
+ * - 5V Relay controlling low-voltage DC water pump (GPIO26)
+ *
+ * Safety & Protocol:
+ * - Relay forced OFF immediately on power-up / reset.
+ * - Maximum pump runtime strictly enforced in firmware (independent safety limit).
+ * - Connects to MQTT broker over TLS with credentials.
+ * - Publishes telemetry to irrigation/telemetry.
+ * - Subscribes to irrigation/cmd.
  */
 
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
-#include <Preferences.h>
-#include <time.h>
-#include "mbedtls/md.h"
+#include <DHT.h>
+#include <ArduinoJson.h>
 
 #include "config_generated.h"
 #if __has_include("secrets.h")
@@ -26,115 +31,63 @@
   #include "secrets.h.example"
 #endif
 
-// --- State Variables ---
-Preferences prefs;
+// --- Hardware Objects ---
+DHT dht(PIN_DHT, DHT22);
 WiFiClientSecure netClient;
 PubSubClient mqttClient(netClient);
 
-uint32_t bootCount = 0;
-uint32_t seqNo = 0;
-uint32_t lastAcceptedCid = 0;
+// --- Pump Safety & State ---
+bool pumpActive = false;
+uint32_t pumpStopMillis = 0;
+uint32_t lastReportMillis = 0;
+uint32_t lastMqttReconnectMillis = 0;
 
-bool pumpOn = false;
-uint32_t pumpRunUntil = 0;
-uint32_t lastPumpStop = 0;
-uint32_t lastReportTime = 0;
-uint32_t lastMqttAttempt = 0;
-
-// --- Function Declarations ---
-void relayOff();
-void relayOn(uint32_t durationS);
-bool reservoirIsLow();
-String computeHmac(const String& keyHex, const String& data);
-void sampleAndPublish();
-void processCommand(char* topic, byte* payload, unsigned int length);
-void connectNetwork();
-
-void relayOff() {
-    digitalWrite(PIN_RELAY, RELAY_OFF_LEVEL);
-    pumpOn = false;
-    lastPumpStop = millis();
+void setRelay(bool on) {
+    if (on) {
+        digitalWrite(PIN_RELAY, RELAY_ON_LEVEL);
+        digitalWrite(PIN_LED, HIGH);
+        pumpActive = true;
+    } else {
+        digitalWrite(PIN_RELAY, RELAY_OFF_LEVEL);
+        digitalWrite(PIN_LED, LOW);
+        pumpActive = false;
+    }
 }
 
-void relayOn(uint32_t durationS) {
-    if (reservoirIsLow()) return;
-    if (pumpOn) return;
-    if (durationS > PUMP_MAX_RUN_S) durationS = PUMP_MAX_RUN_S;
-
-    digitalWrite(PIN_RELAY, RELAY_ON_LEVEL);
-    pumpOn = true;
-    pumpRunUntil = millis() + (durationS * 1000UL);
+void stopPump() {
+    setRelay(false);
+    Serial.println("[SAFETY] Pump switched OFF");
 }
 
-bool reservoirIsLow() {
-    // Ultrasonic level check
-    digitalWrite(PIN_TRIG, LOW);
-    delayMicroseconds(2);
-    digitalWrite(PIN_TRIG, HIGH);
-    delayMicroseconds(10);
-    digitalWrite(PIN_TRIG, LOW);
-    long duration = pulseIn(PIN_ECHO, HIGH, 30000); // 30ms timeout
-    if (duration <= 0) return false;
-    long distanceMm = (duration * 343) / 2000;
-    return (distanceMm >= DECISION_LOW_WATER_LVL_MM);
+void startPump(uint32_t durationS) {
+    // Enforce independent maximum runtime safety ceiling
+    if (durationS > PUMP_MAX_RUNTIME_S) {
+        durationS = PUMP_MAX_RUNTIME_S;
+    }
+    if (durationS == 0) durationS = 1;
+
+    setRelay(true);
+    pumpStopMillis = millis() + (durationS * 1000UL);
+    Serial.printf("[PUMP] Activated for bounded duration: %u seconds\n", durationS);
 }
 
-String computeHmac(const String& keyHex, const String& data) {
-    // Convert hex string to byte array
-    size_t keyLen = keyHex.length() / 2;
-    uint8_t keyBytes[32];
-    for (size_t i = 0; i < keyLen && i < 32; i++) {
-        sscanf(keyHex.c_str() + 2 * i, "%02hhx", &keyBytes[i]);
+void onMqttCommand(char* topic, byte* payload, unsigned int length) {
+    Serial.printf("[MQTT RX] Topic: %s\n", topic);
+    StaticJsonDocument<256> doc;
+    DeserializationError error = deserializeJson(doc, payload, length);
+    if (error) {
+        Serial.println("[MQTT] Failed to parse command JSON");
+        return;
     }
 
-    uint8_t out[32];
-    mbedtls_md_context_t ctx;
-    mbedtls_md_init(&ctx);
-    mbedtls_md_setup(&ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1);
-    mbedtls_md_hmac_starts(&ctx, keyBytes, 32);
-    mbedtls_md_hmac_update(&ctx, (const uint8_t*)data.c_str(), data.length());
-    mbedtls_md_hmac_finish(&ctx, out);
-    mbedtls_md_free(&ctx);
+    const char* cmd = doc["cmd"] | "";
+    uint32_t dur = doc["dur"] | PUMP_PULSE_DURATION_S;
 
-    char hexStr[65];
-    for (int i = 0; i < 32; i++) {
-        sprintf(hexStr + 2 * i, "%02x", out[i]);
+    if (strcmp(cmd, "pump_on") == 0) {
+        startPump(dur);
+    } else if (strcmp(cmd, "pump_off") == 0) {
+        stopPump();
     }
-    hexStr[64] = '\0';
-    return String(hexStr);
-}
-
-void setup() {
-    // 1. Safety First: Ensure pump relay is turned OFF immediately on boot
-    pinMode(PIN_RELAY, OUTPUT);
-    relayOff();
-
-    pinMode(PIN_TRIG, OUTPUT);
-    pinMode(PIN_ECHO, INPUT);
-    pinMode(PIN_SOIL, INPUT);
-
-    Serial.begin(115200);
-    delay(500);
-    Serial.println("\n[BOOT] Secure IoT Smart Irrigation Firmware Starting...");
-
-    // 2. Persistent boot counter increment
-    prefs.begin("irrig", false);
-    bootCount = prefs.getUInt("boot", 0) + 1;
-    lastAcceptedCid = prefs.getUInt("last_cid", 0);
-    prefs.putUInt("boot", bootCount);
-    Serial.printf("[BOOT] Boot counter: %u, Last accepted CID: %u\n", bootCount, lastAcceptedCid);
-
-    // 3. Configure TLS
-    #if __has_include("secrets.h")
-    netClient.setCACert(CA_CRT);
-    netClient.setCertificate(CLIENT_CRT);
-    netClient.setPrivateKey(CLIENT_KEY);
-    #endif
-
-    mqttClient.setServer(MQTT_BROKER_HOST, MQTT_BROKER_PORT);
-    mqttClient.setCallback(processCommand);
-
-    connectNetwork();
 }
 
 void connectNetwork() {
@@ -148,33 +101,59 @@ void connectNetwork() {
         }
         if (WiFi.status() == WL_CONNECTED) {
             Serial.println(" Connected!");
-            configTime(0, 0, "pool.ntp.org", "time.google.com");
         } else {
-            Serial.println(" Failed (Offline mode active)");
+            Serial.println(" Failed (Offline safe state)");
         }
     }
+}
+
+void setup() {
+    // 1. Safety first: force relay OFF immediately before any other initialization
+    pinMode(PIN_RELAY, OUTPUT);
+    pinMode(PIN_LED, OUTPUT);
+    stopPump();
+
+    pinMode(PIN_SOIL, INPUT);
+    pinMode(PIN_LDR, INPUT);
+
+    Serial.begin(115200);
+    delay(500);
+    Serial.println("\n--- ESP32 Smart Irrigation Node (Reduced Scope) ---");
+
+    dht.begin();
+
+    #if __has_include("secrets.h")
+    netClient.setCACert(CA_CRT);
+    #else
+    netClient.setInsecure(); // Test fallback
+    #endif
+
+    mqttClient.setServer(MQTT_BROKER_HOST, MQTT_BROKER_PORT);
+    mqttClient.setCallback(onMqttCommand);
+
+    connectNetwork();
 }
 
 void loop() {
     uint32_t now = millis();
 
-    // Pump runtime cutoff safety check
-    if (pumpOn && (now >= pumpRunUntil || reservoirIsLow())) {
-        relayOff();
-        Serial.println("[PUMP] Turned OFF (Runtime elapsed or low reservoir)");
+    // 1. Independent hardware runtime safety check
+    if (pumpActive && (now >= pumpStopMillis)) {
+        stopPump();
     }
 
-    // MQTT maintenance
+    // 2. Wi-Fi and MQTT connection handling
     if (WiFi.status() == WL_CONNECTED) {
         if (!mqttClient.connected()) {
-            if (now - lastMqttAttempt > 5000) {
-                lastMqttAttempt = now;
-                String clientId = String(DEVICE_ID);
-                String willTopic = "irrigation/" + String(DEVICE_ID) + "/status";
-                if (mqttClient.connect(clientId.c_str(), willTopic.c_str(), 1, true, "offline")) {
-                    Serial.println("[MQTT] Connected to broker");
-                    mqttClient.subscribe(("irrigation/" + String(DEVICE_ID) + "/cmd").c_str());
-                    mqttClient.publish(willTopic.c_str(), "online", true);
+            if (now - lastMqttReconnectMillis > 5000) {
+                lastMqttReconnectMillis = now;
+                Serial.println("[MQTT] Connecting to broker...");
+                if (mqttClient.connect(DEVICE_ID, MQTT_USER, MQTT_PASS, TOPIC_STATUS, 1, true, "offline")) {
+                    Serial.println("[MQTT] Connected and authenticated!");
+                    mqttClient.subscribe(TOPIC_CMD);
+                    mqttClient.publish(TOPIC_STATUS, "online", true);
+                } else {
+                    Serial.printf("[MQTT] Connection failed (rc=%d)\n", mqttClient.state());
                 }
             }
         } else {
@@ -182,56 +161,51 @@ void loop() {
         }
     }
 
-    // Periodic sensor telemetry reporting
-    if (now - lastReportTime >= REPORT_INTERVAL_MS) {
-        lastReportTime = now;
-        sampleAndPublish();
+    // 3. Periodic sensor sampling and telemetry transmission
+    if (now - lastReportMillis >= REPORT_INTERVAL_MS) {
+        lastReportMillis = now;
+
+        // Sample Soil Moisture (10-sample ADC oversampling)
+        uint32_t soilSum = 0;
+        for (int i = 0; i < 10; i++) {
+            soilSum += analogRead(PIN_SOIL);
+            delay(2);
+        }
+        uint16_t soilRaw = soilSum / 10;
+
+        // Convert calibrated percentage: air=3000 (0%), water=1200 (100%)
+        float soilPct = 0.0;
+        if (SOIL_AIR_RAW != SOIL_WATER_RAW) {
+            soilPct = (float)(SOIL_AIR_RAW - soilRaw) / (float)(SOIL_AIR_RAW - SOIL_WATER_RAW) * 100.0;
+            soilPct = max(0.0f, min(100.0f, soilPct));
+        }
+
+        // Sample DHT22
+        float tempC = dht.readTemperature();
+        float humPct = dht.readHumidity();
+        if (isnan(tempC)) tempC = 22.0;
+        if (isnan(humPct)) humPct = 50.0;
+
+        // Sample LDR Light (0 - 4095 mapped to lux)
+        uint16_t ldrRaw = analogRead(PIN_LDR);
+        float lux = (float)ldrRaw * (50000.0f / 4095.0f);
+
+        // Build Telemetry JSON
+        StaticJsonDocument<256> doc;
+        doc["dev"] = DEVICE_ID;
+        doc["soil_pct"] = round(soilPct * 10.0) / 10.0;
+        doc["temp_c"] = round(tempC * 10.0) / 10.0;
+        doc["hum_pct"] = round(humPct * 10.0) / 10.0;
+        doc["lux"] = round(lux);
+        doc["pump"] = pumpActive ? 1 : 0;
+
+        char buffer[256];
+        serializeJson(doc, buffer);
+
+        if (mqttClient.connected()) {
+            mqttClient.publish(TOPIC_TELEMETRY, buffer);
+            Serial.printf("[TX] Soil=%.1f%% Temp=%.1fC Hum=%.1f%% Lux=%.0f Pump=%d\n",
+                          soilPct, tempC, humPct, lux, pumpActive ? 1 : 0);
+        }
     }
-}
-
-void sampleAndPublish() {
-    // 10x ADC Oversampling for noise rejection on capacitive soil probe
-    uint32_t soilSum = 0;
-    for (int i = 0; i < 10; i++) {
-        soilSum += analogRead(PIN_SOIL);
-        delay(5);
-    }
-    uint16_t rawSoil = soilSum / 10;
-
-    time_t nowSec = time(nullptr);
-    if (nowSec < 1700000000) nowSec = 1700000000 + (millis() / 1000); // monotonic fallback if NTP pending
-
-    int tempC = 230;  // 23.0 C (DHT reading or placeholder)
-    int humPct = 550; // 55.0%
-    int luxVal = 12000;
-    int lvlMm = 110;
-    int flags = 0;
-
-    // Build Canonical String: v|dev|boot|seq|ts|buf|soil|temp|hum|lux|lvl|pir|pump|flags
-    String canonical = "1|" + String(DEVICE_ID) + "|" + String(bootCount) + "|" + String(seqNo) + "|" +
-                       String((uint32_t)nowSec) + "|0|" + String(rawSoil) + "|" + String(tempC) + "|" +
-                       String(humPct) + "|" + String(luxVal) + "|" + String(lvlMm) + "|0|" +
-                       String(pumpOn ? 1 : 0) + "|" + String(flags);
-
-    String mac = computeHmac(HMAC_TELEMETRY_KEY, canonical);
-
-    String json = "{\"v\":1,\"dev\":\"" + String(DEVICE_ID) + "\",\"boot\":" + String(bootCount) +
-                  ",\"seq\":" + String(seqNo) + ",\"ts\":" + String((uint32_t)nowSec) + ",\"buf\":0" +
-                  ",\"soil\":" + String(rawSoil) + ",\"temp\":" + String(tempC) + ",\"hum\":" + String(humPct) +
-                  ",\"lux\":" + String(luxVal) + ",\"lvl\":" + String(lvlMm) + ",\"pir\":0" +
-                  ",\"pump\":" + String(pumpOn ? 1 : 0) + ",\"flags\":" + String(flags) +
-                  ",\"mac\":\"" + mac + "\"}";
-
-    if (mqttClient.connected()) {
-        String topic = "irrigation/" + String(DEVICE_ID) + "/telemetry";
-        mqttClient.publish(topic.c_str(), json.c_str());
-        Serial.printf("[TX] Seq=%u Soil=%u MAC=%s\n", seqNo, rawSoil, mac.c_str());
-    }
-
-    seqNo++;
-}
-
-void processCommand(char* topic, byte* payload, unsigned int length) {
-    // Handled in device safety state machine
-    Serial.printf("[RX-CMD] Topic: %s\n", topic);
 }

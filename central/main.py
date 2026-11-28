@@ -1,113 +1,78 @@
-"""Main entry point for the Central Unit of the Secure IoT Smart Irrigation System.
+"""Central Python Service (Reduced Scope).
 
-Starts the 12-step ingestion pipeline, MQTT subscriber/publisher,
-ThingsBoard cloud bridge, and broker log watcher.
+Validates soil moisture, DHT22 temp/humidity, and LDR light readings.
+Applies simple soil moisture threshold rule (<30% start, 40% stop).
+Issues bounded pump commands (<=5s) to the ESP32.
+Updates ThingsBoard dashboard.
 """
 
 import logging
-import os
 import signal
 import sys
 import time
 
 from central.cfg import cfg
 from central.dashboard_bridge import DashboardBridge
-from central.logwatch import LogWatcher
-from central.mqtt_io import MqttIO
-from central.pipeline import Pipeline
-from central import storage
+from central.mqtt_io import MqttService
+from central.pipeline import IrrigationPipeline
 
 logging.basicConfig(
     level=logging.INFO,
-    format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S"
+    format="[%(asctime)s] [%(levelname)s] [central] %(message)s",
+    datefmt="%H:%M:%S"
 )
-logger = logging.getLogger("central.main")
+logger = logging.getLogger("central")
 
 
-class CentralApp:
-    def __init__(self, use_tls: bool = True):
+class CentralApplication:
+    """Main application orchestrator."""
+
+    def __init__(self, use_tls: bool = False):
         self.use_tls = use_tls
-        self.pipeline = Pipeline()
+        self.pipeline = IrrigationPipeline()
         self.dashboard = DashboardBridge()
-        self.mqtt_io = MqttIO(
-            on_telemetry=self._handle_telemetry,
-            on_cmd=self._handle_cmd,
-            on_ack=self._handle_ack,
-            on_status=self._handle_status
-        )
-
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        log_path = os.path.join(base_dir, "broker", "mosquitto.log")
-        self.log_watcher = LogWatcher(log_path, event_callback=self._handle_broker_event)
+        self.mqtt = MqttService(on_telemetry_callback=self._handle_telemetry)
         self.running = False
 
-    def _handle_telemetry(self, topic: str, payload: bytes) -> None:
-        try:
-            res = self.pipeline.process(topic, payload)
-            if res.command:
-                self.mqtt_io.publish_command(
-                    dev_id=res.command["dev"],
-                    cmd=res.command["cmd"],
-                    dur=res.command["dur"],
-                    cid=res.command["cid"]
-                )
+    def _handle_telemetry(self, topic: str, payload: bytes):
+        res = self.pipeline.process_telemetry(payload)
+        if not res.accepted:
+            logger.warning("[REJECTED] Ingestion failed: %s", res.validation.reason)
+            return
 
-            if res.dashboard_telemetry:
-                parts = topic.split("/")
-                dev_id = parts[1] if len(parts) >= 2 else "dev-001"
-                self.dashboard.publish_telemetry(dev_id, res.dashboard_telemetry)
-        except Exception as exc:
-            logger.exception("Error in pipeline processing for %s: %s", topic, exc)
+        # If decision requires irrigation, publish command
+        if res.command:
+            self.mqtt.publish_command(res.command)
 
-    def _handle_cmd(self, topic: str, payload: bytes) -> None:
-        self.pipeline.process_cmd(topic, payload)
+        # Forward validated readings to ThingsBoard dashboard
+        if res.dashboard_payload:
+            self.dashboard.publish_telemetry("esp32-irrigation", res.dashboard_payload)
 
-    def _handle_ack(self, topic: str, payload: bytes) -> None:
-        self.pipeline.process_ack(topic, payload)
-
-    def _handle_status(self, topic: str, payload: bytes) -> None:
-        try:
-            status_text = payload.decode("utf-8").strip()
-            parts = topic.split("/")
-            dev_id = parts[1] if len(parts) >= 2 else ""
-            st = self.pipeline.get_or_create_state(dev_id)
-            st.online = (status_text == "online")
-            logger.info("Device %s status updated: %s", dev_id, status_text)
-        except Exception as exc:
-            logger.error("Failed to parse status message on %s: %s", topic, exc)
-
-    def _handle_broker_event(self, event_dict: dict) -> None:
-        storage.insert_event(event_dict, self.pipeline.db_path)
-
-    def start(self) -> None:
+    def start(self):
         self.running = True
-        logger.info("==================================================")
-        logger.info("Starting Central Unit - Secure IoT Irrigation System")
-        logger.info("Decision Mode: %s", cfg.get("decision", "mode"))
-        logger.info("Registered Devices: %s", cfg.device_ids())
-        logger.info("==================================================")
+        logger.info("Starting Central Service - IoT Smart Irrigation")
+        logger.info("Soil Dry Threshold: < %.1f%%", cfg.get("decision", "soil_dry_threshold_pct", 30.0))
+        logger.info("Soil Wet Target:    >= %.1f%%", cfg.get("decision", "soil_wet_target_pct", 40.0))
+        logger.info("Max Pump Runtime:   %ds", cfg.get("pump", "max_runtime_s", 5))
 
-        self.log_watcher.start()
-        self.mqtt_io.connect(use_tls=self.use_tls)
+        self.mqtt.connect(use_tls=self.use_tls)
 
         while self.running:
             time.sleep(1)
 
-    def stop(self) -> None:
-        logger.info("Shutting down Central Unit...")
+    def stop(self):
+        logger.info("Stopping Central Service...")
         self.running = False
-        self.log_watcher.stop()
-        self.mqtt_io.stop()
+        self.mqtt.stop()
 
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description="Central Unit for Secure IoT Irrigation System")
-    parser.add_argument("--no-tls", action="store_true", help="Connect to plaintext broker (port 1883)")
+    parser = argparse.ArgumentParser(description="Central Irrigation Service (Reduced Scope)")
+    parser.add_argument("--tls", action="store_true", help="Connect to broker using TLS on port 8883")
     args = parser.parse_args()
 
-    app = CentralApp(use_tls=not args.no_tls)
+    app = CentralApplication(use_tls=args.tls)
 
     def _sig_handler(sig, frame):
         app.stop()
@@ -115,7 +80,6 @@ def main():
 
     signal.signal(signal.SIGINT, _sig_handler)
     signal.signal(signal.SIGTERM, _sig_handler)
-
     app.start()
 
 

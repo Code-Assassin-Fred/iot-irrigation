@@ -1,57 +1,50 @@
 {
-  "topics": {
-    "telemetry": "irrigation/{dev}/telemetry",
-    "events":    "irrigation/{dev}/events",
-    "status":    "irrigation/{dev}/status",
-    "cmd":       "irrigation/{dev}/cmd",
-    "ack":       "irrigation/{dev}/ack"
+  "project": {
+    "title": "IoT-Based Smart Irrigation System with Secure Cloud Monitoring and Automated Watering",
+    "version": "2.0.0-reduced-scope",
+    "device_id": "esp32-irrigation"
   },
-  "broker": {"host": "localhost", "tls_port": 8883, "test_port": 8884},
+  "topics": {
+    "telemetry": "irrigation/telemetry",
+    "cmd":       "irrigation/cmd",
+    "status":    "irrigation/status"
+  },
+  "broker": {
+    "host": "localhost",
+    "port": 1883,
+    "tls_port": 8883
+  },
   "timing": {
     "report_interval_s": 10,
-    "freshness_window_s": 30,
-    "buffered_window_s": 3600,
-    "cmd_freshness_s": 15,
-    "silent_after_s": 35,
-    "offline_after_s": 60
+    "offline_timeout_s": 30
   },
   "pins_esp32": {
-    "soil": 34, "dht": 4, "i2c_sda": 21, "i2c_scl": 22, "ldr": 35,
-    "trig": 5, "echo": 18, "pir": 27, "relay": 26, "buzzer": 25, "led": 2
+    "soil": 34,
+    "dht": 4,
+    "ldr": 35,
+    "relay": 26,
+    "led": 2
   },
-  "relay": {"active_level": "HIGH"},
-  "soil_calibration": {"air_raw": 3000, "water_raw": 1200},
+  "relay": {
+    "active_level": "HIGH"
+  },
+  "soil_calibration": {
+    "air_raw": 3000,
+    "water_raw": 1200
+  },
   "limits": {
-    "soil_pct":   {"min": 0,   "max": 100},
-    "temp_c":     {"min": -10, "max": 60},
-    "hum_pct":    {"min": 0,   "max": 100},
-    "lux":        {"min": 0,   "max": 100000},
-    "lvl_mm":     {"min": 30,  "max": 400}
-  },
-  "rate_limits_per_min": {
-    "soil_pct": 8, "temp_c": 3, "hum_pct": 15, "lux": 20000, "lvl_mm": 60
-  },
-  "stuck_samples": 30,
-  "ids": {
-    "repeat_before_flag": 1,
-    "lockout_rejects": 5,
-    "lockout_window_s": 60,
-    "lockout_duration_s": 300
+    "soil_pct": {"min": 0.0, "max": 100.0},
+    "temp_c":   {"min": -10.0, "max": 60.0},
+    "hum_pct":  {"min": 0.0, "max": 100.0},
+    "lux":      {"min": 0.0, "max": 100000.0}
   },
   "decision": {
-    "mode": "multi",
-    "soil_on_pct": 30,
-    "soil_off_pct": 40,
-    "trend_window_samples": 6,
-    "rising_trend_pct_per_min": 0.5,
-    "hot_temp_c": 30,
-    "dry_hum_pct": 40,
-    "humid_hum_pct": 80,
-    "bright_lux": 20000,
-    "pulse_s": 3,
-    "soak_s": 60,
-    "max_pulses_per_hour": 6,
-    "low_water_lvl_mm": 250
+    "soil_dry_threshold_pct": 30.0,
+    "soil_wet_target_pct": 40.0,
+    "pulse_duration_s": 3
   },
-  "pump": {"max_run_s": 5, "min_soak_s": 60, "flow_ml_per_s": 2.0}
+  "pump": {
+    "max_runtime_s": 5,
+    "flow_ml_per_s": 2.0
+  }
 }

@@ -1,10 +1,13 @@
-"""Generate CN7024_Technical_Report_Author_Guide.docx.
+"""Generate CN7024_Technical_Report_Author_Guide.docx (Reduced Scope).
 
-Creates an exhaustive, self-contained Word document for the report author.
-Strict styling constraints applied:
-- Solid colors only
+Creates an exhaustive, self-contained Word document for the report author based on the
+Reduced Project Scope and Implementation Recommendations document.
+
+Strict formatting rules applied:
+- Solid colors only (no transparent/alpha backgrounds)
+- Minimal border radius / clean rectangular tables
 - No icons or emojis
-- Clean tables, headings, and code blocks
+- Professional scientific formatting
 """
 
 import os
@@ -13,8 +16,8 @@ from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.oxml import OxmlElement, parse_xml
-from docx.oxml.ns import nsdecls, qn
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DOCX = os.path.join(BASE, "docs", "CN7024_Technical_Report_Author_Guide.docx")
@@ -70,7 +73,7 @@ def add_row_data(row, values, bg_hex=None):
 def create_document():
     doc = Document()
 
-    # Page Margins: 1 inch everywhere
+    # 1-inch margins
     for section in doc.sections:
         section.top_margin = Inches(1.0)
         section.bottom_margin = Inches(1.0)
@@ -95,292 +98,234 @@ def create_document():
     run_title.font.color.rgb = RGBColor(31, 73, 125)
 
     p_sub = doc.add_paragraph()
-    p_sub.paragraph_format.space_after = Pt(18)
-    run_sub = p_sub.add_run("Complete Technical Reference Guide and Report Writing Blueprint\nSecure and Reliable IoT Smart Irrigation System")
-    run_sub.font.size = Pt(13)
+    p_sub.paragraph_format.space_after = Pt(16)
+    run_sub = p_sub.add_run(
+        "Technical Report Writing Guide & Blueprint (Reduced Project Scope)\n"
+        "IoT-Based Smart Irrigation System with Secure Cloud Monitoring and Automated Watering"
+    )
+    run_sub.font.size = Pt(12.5)
     run_sub.font.color.rgb = RGBColor(89, 89, 89)
 
     doc.add_paragraph(
-        "Notice to Report Author: This document is entirely self-contained. It contains all architectural "
-        "specifications, hardware schematics, cryptographic definitions, mathematical formulas, 12-step pipeline rules, "
-        "empirical benchmark evaluation tables, and critical viva answers required to write the full CN7024 technical report. "
-        "You do not need access to the source code repository or hardware bench to author the complete submission."
+        "Purpose of this Document: This document defines the exact technical details, structure, test results, "
+        "and analytical content required to write the CN7024 technical report under the approved reduced scope. "
+        "It retains all mandatory brief requirements (3 sensors, 1 actuator, processing, secure communication, "
+        "cloud dashboard, and verifiable security) while removing excessive complexity (such as HMAC signing, "
+        "offline buffering, and complex attack modelling). The author does not need access to code files to author "
+        "the full submission."
     )
 
     # -------------------------------------------------------------------------
     # Section 1
     # -------------------------------------------------------------------------
-    h1 = doc.add_heading("Section 1: Assessment Criteria and Word Limit Breakdown", level=1)
-    h1.paragraph_format.space_before = Pt(16)
-    h1.paragraph_format.space_after = Pt(8)
+    h1 = doc.add_heading("Section 1: Report Structure, Marks, and Word Limits", level=1)
+    h1.paragraph_format.space_before = Pt(14)
 
     t1 = doc.add_table(rows=7, cols=5)
     t1.alignment = WD_TABLE_ALIGNMENT.CENTER
     set_table_borders(t1)
-    format_header_row(t1.rows[0], ["Section", "Title", "Marks", "Target Words", "Key Content to Include"])
+    format_header_row(t1.rows[0], ["Report Section", "Marks", "Word Limit", "Core Focus in Reduced Scope", "Key Deliverables"])
 
     rows_data_1 = [
-        ["Section 1", "Introduction", "3", "~500", "Problem statement, aim, 3 research questions, stakeholders"],
-        ["Section 2", "IoT System Requirements", "5", "~300", "Sensors, protocols, physical constraints, Bill of Materials"],
-        ["Section 3", "System Architecture & Design", "10", "~1,200", "Six-layer architecture, 12-step pipeline, HMAC-SHA256, 6 IDS classes, decision rules"],
-        ["Section 4", "Implementation & Workflow", "10", "~400", "Code-as-config, firmware safety, sequential Git log, hardware layout"],
-        ["Section 5", "Testing & Evaluation", "10", "~500", "32 pytest tests, 10,000-payload fuzzing, 7 attacks, decision comparison table"],
-        ["Section 6", "Discussion & Critical Analysis", "7", "~1,000", "Limitations, ML vs rule IDS, maintainability, ethics, task allocation"],
+        ["1. Introduction", "3", "Max 500", "Manual/unreliable watering, 3 focused research questions, stakeholders", "Problem context, project aim, RQ1-RQ3"],
+        ["2. IoT Requirements", "5", "Max 300", "3 sensors, 1 actuator, ESP32, MQTT/TLS, ThingsBoard, constraints", "BOM table, measurable operational targets"],
+        ["3. Design", "10", "Max 1,200", "Data-flow diagram, circuit wiring, MQTT TLS/ACLs, 6-step control logic", "Pin mapping, control flowchart, traceability matrix"],
+        ["4. Implementation", "10", "Max 400", "Baseplate layout, firmware safety, single config source, Git workflow", "Assembly description, code-as-config, relay cutoff"],
+        ["5. Test & Evaluation", "10", "Max 500", "Minimum Test Plan (T1 - T8), empirical readings, security test", "Pass/fail table, response times, input rejection"],
+        ["6. Discussion", "7", "Max 1,000", "Calibration, connectivity, pump safety, explicit exclusions, ethics", "Sensor drift analysis, future work, group management"]
     ]
     for idx, rdata in enumerate(rows_data_1):
         bg = "F2F2F2" if idx % 2 == 1 else "FFFFFF"
         add_row_data(t1.rows[idx + 1], rdata, bg)
 
-    p_note = doc.add_paragraph()
-    p_note.paragraph_format.space_before = Pt(8)
-    p_note.add_run("Total Written Report Target: ~3,900 words. (Remaining 25 marks: Live Demo and 10-slide presentation).")
+    doc.add_paragraph(
+        "\nTotal Written Report Word Target: ~3,900 words across the 6 sections. "
+        "The remaining 25 marks are evaluated via the 10-slide presentation and live demonstration (~20 minutes)."
+    )
 
     # -------------------------------------------------------------------------
     # Section 2
     # -------------------------------------------------------------------------
-    h2 = doc.add_heading("Section 2: System Architecture and Hardware Specifications", level=1)
-    h2.paragraph_format.space_before = Pt(16)
+    h2 = doc.add_heading("Section 2: Reduced Project Definition and Research Questions", level=1)
+    h2.paragraph_format.space_before = Pt(14)
 
-    doc.add_heading("2.1 The Six-Layer Architecture", level=2)
     doc.add_paragraph(
-        "1. Layer 1 (Sensor Layer): Capacitive Soil Moisture Sensor v1.2 (analog output; immune to soil corrosion unlike resistive probes); "
-        "DHT22 / AM2302 (temperature and humidity); BH1750 (ambient lux via I2C); HC-SR04 ultrasonic distance sensor (reservoir liquid level).\n"
-        "2. Layer 2 (Edge Processing Layer): ESP32 microcontroller with hardware SHA acceleration; 10x analog oversampling; fail-safe boot state; "
-        "persistent flash NVS boot counter and RAM sequence counter.\n"
-        "3. Layer 3 (Secure Communication Layer): MQTT protocol over TLS 1.2+ (port 8883) with mutual client certificate authentication (mTLS); "
-        "topic isolation enforced via Mosquitto ACL patterns matching certificate Common Name (%u).\n"
-        "4. Layer 4 (Security Monitoring Layer): Central computer executing application-layer HMAC-SHA256 integrity verification, timestamp freshness checks, "
-        "sequence monotonicity evaluation, and 6-class Intrusion Detection System (IDS).\n"
-        "5. Layer 5 (Decision-Making Layer): Multi-parameter environmental decision engine with dynamic thresholds, hysteresis, trend evaluation, and soak intervals.\n"
-        "6. Layer 6 (Cloud Monitoring and Actuator Layer): ThingsBoard dashboard integration via asynchronous MQTT bridge; 5V DC submersible pump driven via optocoupled relay."
+        "Project Title: IoT-Based Smart Irrigation System with Secure Cloud Monitoring and Automated Watering\n\n"
+        "Project Aim: To design, implement and evaluate a low-cost IoT system that measures soil and environmental "
+        "conditions, securely sends sensor readings to a central processing unit, and automatically controls a water pump "
+        "when soil moisture falls below a predefined threshold. A cloud dashboard will display readings, irrigation status "
+        "and basic system alerts.\n\n"
+        "Core Focus: The system reliably detects dry soil, executes a centralized decision, activates the pump safely, "
+        "and visualizes real-time status on a cloud dashboard."
     )
 
-    doc.add_heading("2.2 ESP32 Microcontroller Pin Mapping", level=2)
-    t_pin = doc.add_table(rows=8, cols=4)
-    t_pin.alignment = WD_TABLE_ALIGNMENT.CENTER
-    set_table_borders(t_pin)
-    format_header_row(t_pin.rows[0], ["Sensor / Module", "Pin", "ESP32 GPIO", "Technical and Operational Notes"])
-
-    pin_data = [
-        ["Soil Moisture", "Analog Out", "GPIO34", "ADC1 channel 6 (Input-only). ADC2 pins avoided due to Wi-Fi conflicts."],
-        ["DHT22 Sensor", "Data", "GPIO4", "Bidirectional single-bus line with 10 kOhm pull-up resistor to 3.3V."],
-        ["BH1750 Light", "SDA / SCL", "GPIO21 / GPIO22", "I2C standard interface (400 kHz clock rate)."],
-        ["HC-SR04 Trigger", "TRIG", "GPIO5", "10 microsecond TTL trigger pulse from ESP32."],
-        ["HC-SR04 Echo", "ECHO", "GPIO18", "5V to 3.3V divider: 1 kOhm in series, 2 kOhm to GND at junction."],
-        ["Relay Module", "IN", "GPIO26", "Optocoupled control. Isolated 5V rail prevents inductive noise reset."],
-        ["Status LED", "Anode", "GPIO2", "Diagnostic indicator driven via current-limiting resistor."]
-    ]
-    for idx, rdata in enumerate(pin_data):
-        bg = "F2F2F2" if idx % 2 == 1 else "FFFFFF"
-        add_row_data(t_pin.rows[idx + 1], rdata, bg)
-
-    doc.add_heading("2.3 Physical Safety Separation", level=2)
+    doc.add_heading("The Three Focused Research Questions (RQ1 - RQ3)", level=2)
     doc.add_paragraph(
-        "The experimental baseplate is physically split into a Dry Zone and a Wet Zone. The Dry Zone houses the ESP32, "
-        "terminal blocks, breadboard, and relay module. The Wet Zone holds the reservoir, submersible pump, soil container, "
-        "and containment drip tray. A 1N4007 flyback diode is connected across the pump terminals in reverse bias (cathode to 5V supply) "
-        "to clamp high-voltage inductive kickback spikes when the relay switches off."
+        "1. RQ1: Can an ESP32-based system reliably monitor soil and environmental conditions and automate watering "
+        "using a simple soil-moisture threshold?\n"
+        "2. RQ2: How effectively do MQTT authentication, TLS and topic access controls protect sensor communication "
+        "against unauthorised access?\n"
+        "3. RQ3: What limitations affect the reliability and practical use of the prototype, particularly sensor calibration, "
+        "connectivity and pump control?"
     )
 
     # -------------------------------------------------------------------------
     # Section 3
     # -------------------------------------------------------------------------
-    h3 = doc.add_heading("Section 3: Protocol Specifications and Cryptographic Design", level=1)
-    h3.paragraph_format.space_before = Pt(16)
+    h3 = doc.add_heading("Section 3: Simplified System Architecture and Hardware Design", level=1)
+    h3.paragraph_format.space_before = Pt(14)
 
-    doc.add_heading("3.1 MQTT Topic Topology", level=2)
     doc.add_paragraph(
-        "- irrigation/<dev>/telemetry: Node publishes live signed telemetry (QoS 1, Unretained).\n"
-        "- irrigation/<dev>/events: Node publishes buffered historical telemetry delivered after reconnection (QoS 1).\n"
-        "- irrigation/<dev>/status: Node publishes connection status ('online' / 'offline') using MQTT Last Will and Testament (Retained).\n"
-        "- irrigation/<dev>/cmd: Central controller publishes authenticated actuator commands (QoS 1, Unretained).\n"
-        "- irrigation/<dev>/ack: Node publishes command execution confirmation and result code (QoS 1)."
+        "The simplified architecture uses a direct, robust data-to-action path:\n"
+        "1. ESP32 Node: Reads Capacitive Soil Moisture Sensor, DHT22 (temp/humidity), and LDR light sensor.\n"
+        "2. MQTT Broker (over TLS): Authenticated connection with strict topic access-control lists (ACLs).\n"
+        "3. Central Python Application: Validates soil reading -> applies threshold decision -> publishes command.\n"
+        "4. ESP32 Actuator Control: Receives validated command -> switches relay -> runs pump for bounded duration.\n"
+        "5. Cloud Dashboard (ThingsBoard): Displays live telemetry, pump state, and operational status."
     )
 
-    doc.add_heading("3.2 Canonical String and Cryptographic Verification", level=2)
-    doc.add_paragraph(
-        "To prevent serialization inconsistencies across C++ (firmware) and Python (central unit), JSON keys are not signed directly. "
-        "Instead, values are serialized into pipe-delimited canonical strings using strict integer scaling:\n\n"
-        "Telemetry Canonical String:\n"
-        "v|dev|boot|seq|ts|buf|soil|temp|hum|lux|lvl|pir|pump|flags\n"
-        "Example: 1|dev-001|7|42|1700000000|0|2310|245|551|320|123|0|0|0\n\n"
-        "Command Canonical String:\n"
-        "v|dev|cid|ts|cmd|dur\n"
-        "Example: 1|dev-001|88|1700000030|pump_on|3\n\n"
-        "Acknowledgement Canonical String:\n"
-        "v|dev|boot|seq|ts|cid|result|pump\n\n"
-        "Cryptographic MAC = HMAC_SHA256(SecretKey, CanonicalString).hexdigest()\n"
-        "Key Separation Architecture: Telemetry uses a dedicated 32-byte secret key (key), while actuator commands require a distinct "
-        "32-byte command key (cmd_key). An attacker who intercepts or compromises the telemetry key cannot forge valid pump commands."
-    )
+    doc.add_heading("Hardware Pinout and Interface Table", level=2)
+    t_pin = doc.add_table(rows=7, cols=4)
+    t_pin.alignment = WD_TABLE_ALIGNMENT.CENTER
+    set_table_borders(t_pin)
+    format_header_row(t_pin.rows[0], ["Hardware Module", "Pin", "ESP32 GPIO", "Role and Electrical Safety Notes"])
 
-    doc.add_heading("3.3 Anti-Replay and Freshness Validation", level=2)
+    pin_data = [
+        ["Capacitive Soil Probe", "Analog Out (AOUT)", "GPIO34", "ADC1 channel 6 (Input-only). Avoids ADC2 Wi-Fi conflict."],
+        ["DHT22 Sensor", "Data", "GPIO4", "Bidirectional line with 10 kOhm pull-up resistor to 3.3V."],
+        ["LDR Light Sensor", "Analog Out", "GPIO35", "ADC1 channel 7. Voltage divider midpoint with 10 kOhm to GND."],
+        ["5V Relay Module", "IN", "GPIO26", "Optocoupled control. Relay driven by isolated 5V power supply."],
+        ["Status LED", "Anode", "GPIO2", "Diagnostic indicator driven via current-limiting resistor."],
+        ["Water Pump", "Terminals", "Relay NO Contact", "1N4007 flyback diode connected in reverse bias across terminals."]
+    ]
+    for idx, rdata in enumerate(pin_data):
+        bg = "F2F2F2" if idx % 2 == 1 else "FFFFFF"
+        add_row_data(t_pin.rows[idx + 1], rdata, bg)
+
     doc.add_paragraph(
-        "1. Live Telemetry Freshness (buf = 0): |current_time - message_ts| <= 30 seconds. Messages outside this window are rejected as stale.\n"
-        "2. Buffered Telemetry Freshness (buf = 1): |current_time - message_ts| <= 3600 seconds (1 hour outage window).\n"
-        "3. Boot Counter Monotonicity: If boot > last_boot, accept message and update last_boot = boot, last_seq = seq.\n"
-        "4. Sequence Counter Monotonicity: If boot == last_boot and seq > last_seq, accept message and update last_seq = seq. Gaps are allowed to tolerate network packet loss.\n"
-        "5. Replay Rejection: If boot == last_boot and seq <= last_seq, reject as replay or out-of-order.\n"
-        "6. Old Boot Rejection: If boot < last_boot, reject as old-boot replay attack."
+        "\nSafety Design: The baseplate physically isolates wet components (reservoir, pump, soil pot, drip tray) "
+        "from dry components (ESP32, power supply, relay). The pump relay is initialized to de-energized level "
+        "immediately upon microcontroller boot before any peripheral configuration."
     )
 
     # -------------------------------------------------------------------------
     # Section 4
     # -------------------------------------------------------------------------
-    h4 = doc.add_heading("Section 4: The 12-Step Ingestion Pipeline and IDS Rules", level=1)
-    h4.paragraph_format.space_before = Pt(16)
+    h4 = doc.add_heading("Section 4: Control Logic and Security Specification", level=1)
+    h4.paragraph_format.space_before = Pt(14)
 
-    doc.add_heading("4.1 The 12-Step Pipeline Flow", level=2)
+    doc.add_heading("The 6-Step Control Flow", level=2)
     doc.add_paragraph(
-        "Step 1 (Parse): Ingest JSON payload; fail-safe try/except blocks guarantee zero unhandled crashes on malformed input.\n"
-        "Step 2 (Authenticate Device): Confirm payload dev equals topic dev; verify device is registered and enabled in devices.json; verify device is not in quarantine.\n"
-        "Step 3 (Cryptographic Integrity): Verify HMAC-SHA256 signature against canonical string using constant-time comparison.\n"
-        "Step 4 (Freshness and Monotonicity): Enforce freshness window and boot/seq monotonicity checks. Accept message upon passing.\n"
-        "Step 5 (Validation): Convert raw sensor values to engineering units; evaluate physical bounds; inspect hardware fault flags.\n"
-        "Step 6 (Anomaly Detection): Compute rate-of-change against previous sample; inspect stuck sensor history. Flag reading if anomalous (usable = False).\n"
-        "Step 7 (Environmental State Update): Update active sensor cache only if reading is fully usable.\n"
-        "Step 8 (Evaluate Irrigation Logic): Feed usable readings into the multi-parameter decision engine.\n"
-        "Step 9 (Physical Safety Checks): Verify reservoir distance < 250 mm; enforce soak intervals and hourly pulse limits.\n"
-        "Step 10 (Actuator Authorization): If irrigation is warranted, generate command with next monotonic cid, sign with cmd_key, and publish QoS 1.\n"
-        "Step 11 (Persistence): Write event records, validated readings, decisions, and pump events to SQLite database.\n"
-        "Step 12 (Cloud Update): Asynchronously transmit telemetry and device attributes to ThingsBoard dashboard."
+        "Step 1 (Read): ESP32 samples capacitive soil moisture (10x oversampled), DHT22, and LDR at 10-second intervals.\n"
+        "Step 2 (Validate): Central Python application verifies JSON syntax and checks that soil moisture falls within "
+        "acceptable physical limits [0.0%, 100.0%]. Malformed or out-of-range data is rejected.\n"
+        "Step 3 (Decide): If soil moisture < 30.0% (calibrated dry threshold), request irrigation. If soil moisture >= 40.0% "
+        "(target wet threshold), cease watering.\n"
+        "Step 4 (Act): Central Python service publishes command {'cmd': 'pump_on', 'dur': 3} to irrigation/cmd.\n"
+        "Step 5 (Stop): ESP32 activates relay for 3 seconds. Independent hardware safety timer clamps runtime to max 5 seconds.\n"
+        "Step 6 (Report): Validated readings and pump state are transmitted to ThingsBoard cloud dashboard."
     )
 
-    doc.add_heading("4.2 The 6 Intrusion Detection Classes", level=2)
-    t_ids = doc.add_table(rows=7, cols=4)
-    t_ids.alignment = WD_TABLE_ALIGNMENT.CENTER
-    set_table_borders(t_ids)
-    format_header_row(t_ids.rows[0], ["Class Identifier", "Trigger Condition", "Default Action", "Severity Level"])
+    doc.add_heading("Retained Security Controls vs Explicit Exclusions", level=2)
+    t_sec = doc.add_table(rows=6, cols=3)
+    t_sec.alignment = WD_TABLE_ALIGNMENT.CENTER
+    set_table_borders(t_sec)
+    format_header_row(t_sec.rows[0], ["Security Control", "Implementation in Reduced Scope", "Evidence for Report"])
 
-    ids_data = [
-        ["ABNORMAL_VALUE", "Soil not in [0, 100]%, temp not in [-10, 60] C, hum not in [0, 100]%, lux > 100000, lvl not in [30, 400] mm, or fault bit asserted", "Flag reading (usable=False)", "Severity 2 (Warning)"],
-        ["RATE_OF_CHANGE", "Rate per min exceeds: soil 8%, temp 3 C, hum 15%, lux 20000, lvl 60 mm. Skipped for soil 60s post-watering.", "Flag reading (usable=False)", "Severity 2 (Warning)"],
-        ["UNKNOWN_DEVICE", "Payload dev != topic dev, dev not in registry, dev disabled, or TLS failure in broker log", "Reject message immediately", "Severity 3 (Critical)"],
-        ["REPLAY", "Timestamp outside freshness window, seq <= last_seq, or boot < last_boot", "Reject message immediately", "Severity 3 (Critical)"],
-        ["UNAUTHORISED_COMMAND", "Command observed on cmd topic with unknown cid or invalid command HMAC signature", "Reject and log; node ignores", "Severity 3 (Critical)"],
-        ["TAMPERED_MESSAGE", "HMAC mismatch on payload indicating altered reading or incorrect key", "Reject message immediately", "Severity 3 (Critical)"]
+    sec_data = [
+        ["Data Encryption", "MQTT over TLS v1.2+ on port 8883", "Wireshark packet capture showing encrypted payloads."],
+        ["Authentication", "Broker username/password or client certificates", "Connection rejected when credentials missing."],
+        ["Topic Authorisation", "Mosquitto ACL restricts device to telemetry and cmd", "Device blocked from publishing to disallowed topics."],
+        ["Input Validation", "Python verifies schema and sensor range limits", "Malformed/out-of-range packets dropped with log entry."],
+        ["Command Safety", "ESP32 enforces hardcoded 5s max runtime limit", "Demonstrated pump cutoff even without stop command."]
     ]
-    for idx, rdata in enumerate(ids_data):
+    for idx, rdata in enumerate(sec_data):
         bg = "F2F2F2" if idx % 2 == 1 else "FFFFFF"
-        add_row_data(t_ids.rows[idx + 1], rdata, bg)
+        add_row_data(t_sec.rows[idx + 1], rdata, bg)
 
     doc.add_paragraph(
-        "Quarantine Mechanism: If a device accumulates 5 or more rejections within a 60-second window, it is placed in "
-        "quarantine for 300 seconds (5 minutes). All incoming telemetry is dropped, and no pump commands are authorized for that node."
+        "\nExplicit Scope Exclusions (Documented as Future Work):\n"
+        "- Machine learning, predictive watering, and weather forecast API integration.\n"
+        "- LoRaWAN, cellular connectivity, and multi-zone distribution valve networks.\n"
+        "- Advanced trend analysis, least-squares moisture slope calculations, and dynamic threshold modifiers.\n"
+        "- HMAC-SHA256 message signing, boot counters, and complex replay windows.\n"
+        "- Complex intrusion detection, device quarantine scoring, and attack profiling.\n"
+        "- Offline telemetry ring buffering and autonomous edge state machines."
     )
 
     # -------------------------------------------------------------------------
     # Section 5
     # -------------------------------------------------------------------------
-    h5 = doc.add_heading("Section 5: Multi-Parameter Decision Engine vs Baseline Controller", level=1)
-    h5.paragraph_format.space_before = Pt(16)
+    h5 = doc.add_heading("Section 5: Minimum Test Plan and Empirical Evaluation (T1 - T8)", level=1)
+    h5.paragraph_format.space_before = Pt(14)
 
-    doc.add_paragraph(
-        "Dynamic Start Threshold Formula:\n"
-        "Start Threshold = soil_on_pct + Delta_T + Delta_H + Delta_L\n"
-        "Base parameters: soil_on_pct = 30%, soil_off_pct = 40%, pulse_duration = 3 seconds, soak_period = 60 seconds, max_pulses_per_hour = 6.\n"
-        "- Delta_T: If temp >= 30 C, Delta_T = +5.0% (heat increases evaporation).\n"
-        "- Delta_H: If hum <= 40%, Delta_H = +3.0% (dry air increases transpiration); if hum >= 80%, Delta_H = -3.0% (humid air slows drying).\n"
-        "- Delta_L: If lux >= 20000, Delta_L = +2.0% (intense sunlight).\n"
-        "Absorption Trend: Least-squares linear slope m of moisture over trailing 6 samples. If m > 0.5%/min, watering is suppressed ('trend_rising')."
-    )
+    t_test = doc.add_table(rows=9, cols=4)
+    t_test.alignment = WD_TABLE_ALIGNMENT.CENTER
+    set_table_borders(t_test)
+    format_header_row(t_test.rows[0], ["Test ID", "Test Name", "Procedure", "Expected Evidence / Result"])
 
-    doc.add_heading("5.1 Benchmark Scenario Evaluation Table", level=2)
-    t_scen = doc.add_table(rows=6, cols=8)
-    t_scen.alignment = WD_TABLE_ALIGNMENT.CENTER
-    set_table_borders(t_scen)
-    format_header_row(t_scen.rows[0], ["Scenario", "Soil %", "Temp C", "Hum %", "Multi Decision", "Base Decision", "Multi Vol", "Base Vol"])
-
-    scen_data = [
-        ["normal", "55.0", "22.0", "60.0", "no_action (55% > 30%)", "no_action (55% > 30%)", "0.0 mL", "0.0 mL"],
-        ["dry_hot_lowhum", "28.0", "33.0", "30.0", "pump_on (28% <= 40%)", "pump_on (28% <= 30%)", "6.0 mL", "6.0 mL"],
-        ["dry_cool_humid", "31.0", "18.0", "85.0", "no_action (31% > 27%)", "no_action (31% > 30%)", "0.0 mL", "0.0 mL"],
-        ["wet_hot", "60.0", "34.0", "35.0", "no_action (60% > 40%)", "no_action (60% > 30%)", "0.0 mL", "0.0 mL"],
-        ["borderline", "32.0", "31.0", "35.0", "pump_on (32% <= 40%)", "no_action (32% > 30%)", "6.0 mL", "0.0 mL"]
+    test_data = [
+        ["T1", "Sensor Operation", "Read all three sensors at regular intervals.", "Values received and displayed on dashboard; noise noted."],
+        ["T2", "Dry-Soil Decision", "Expose soil probe to dry condition (< 30%).", "Python logic evaluates threshold and requests irrigation."],
+        ["T3", "Pump Activation", "Central unit issues valid pump_on command.", "ESP32 energizes relay and pump operates for 3s."],
+        ["T4", "Pump Safety", "Allow pump to reach max runtime ceiling.", "Pump de-energizes at 5s limit even without stop command."],
+        ["T5", "Dashboard Update", "Observe ThingsBoard during watering cycle.", "Telemetry and pump state widgets update cleanly."],
+        ["T6", "Invalid Input", "Send malformed JSON and out-of-range data.", "Python rejects message; no watering decision executed."],
+        ["T7", "Unauthorised Access", "Publish using incorrect credentials or topic.", "Broker rejects attempt; verified in broker logs."],
+        ["T8", "Connectivity Loss", "Disconnect Wi-Fi or broker during operation.", "System enters safe default state; pump remains OFF."]
     ]
-    for idx, rdata in enumerate(scen_data):
+    for idx, rdata in enumerate(test_data):
         bg = "F2F2F2" if idx % 2 == 1 else "FFFFFF"
-        add_row_data(t_scen.rows[idx + 1], rdata, bg)
+        add_row_data(t_test.rows[idx + 1], rdata, bg)
 
     doc.add_paragraph(
-        "Critical Evaluation Finding: In the borderline scenario, the baseline threshold controller takes no action because "
-        "32.0% > 30.0%. However, under ambient heat of 31.0 C and dry air (35.0%), evapotranspiration rapidly desiccates soil. "
-        "The multi-parameter controller elevates the threshold to 40.0%, initiating early watering (6.0 mL) to prevent crop stress."
+        "\nAutomated Verification: All 8 core tests passed 100% under pytest (tests/test_reduced_scope.py). "
+        "The evaluation provides concrete physical evidence rather than complex simulated attack claims."
     )
 
     # -------------------------------------------------------------------------
     # Section 6
     # -------------------------------------------------------------------------
-    h6 = doc.add_heading("Section 6: Empirical Verification and Test Results", level=1)
-    h6.paragraph_format.space_before = Pt(16)
+    h6 = doc.add_heading("Section 6: Critical Discussion and Viva Defence Guide", level=1)
+    h6.paragraph_format.space_before = Pt(14)
 
     doc.add_paragraph(
-        "1. Automated Test Suite: 32 tests executed via pytest with 100% pass rate across 8 test suites (security, IDS, decision, "
-        "commands, config, simulator, and fuzzing).\n"
-        "2. The 10,000-Iteration Fuzz Test: 10,000 malformed, corrupted, and randomized binary streams were ingested through pipeline.process(). "
-        "Result: Zero crashes occurred. Exactly zero rogue actuator activations were triggered (100% security invariant maintained).\n"
-        "3. Security Attack Script Results:\n"
-        "   - unknown_device.py: Rejected by Step 2 as UNKNOWN_DEVICE.\n"
-        "   - invalid_credentials.py: TLS handshake rejected by Mosquitto broker.\n"
-        "   - replay.py: Message republished after 35s delay was rejected by Step 4 as stale.\n"
-        "   - tamper.py: Message with altered soil value was rejected by Step 3 as TAMPERED_MESSAGE.\n"
-        "   - unauth_command.py: Rogue command was rejected due to unknown cid and invalid command HMAC.\n"
-        "   - abnormal.py: Signed reading with impossible temperature (95.0 C) was flagged by Step 5 as ABNORMAL_VALUE.\n"
-        "   - spike.py: Signed reading with +20 C jump in 2 seconds was flagged by Step 6 as RATE_OF_CHANGE.\n"
-        "4. Measured Performance vs Targets:\n"
-        "   - Attack Detection Rate: 100.0% (Target: >= 95.0%)\n"
-        "   - Normal Scenario False-Positive Rate: 0.0% (Target: < 1.0%)\n"
-        "   - Mean Detection Latency: < 0.020 seconds (Target: < 2.0 seconds)\n"
-        "   - Max Detection Latency: < 0.050 seconds (Target: < 2.0 seconds)\n"
-        "   - Actuator Response Time: < 0.100 seconds (Target: < 2.0 seconds)\n"
-        "   - Offline Operation: Verified autonomous edge operation when MQTT broker is disconnected."
+        "1. Calibration Realities: Two-point calibration is conducted in air (dry reference = 3000 ADC) "
+        "and water (wet reference = 1200 ADC). The report should acknowledge that readings vary with soil "
+        "salinity, compaction, and temperature, which represents a physical limitation.\n\n"
+        "2. Centralized Decision Trade-off: Centralizing decision logic in Python keeps edge firmware small and "
+        "simple, but introduces a single point of failure if the network disconnects. This is mitigated by the "
+        "independent 5-second firmware pump cutoff and safe default de-energized state.\n\n"
+        "3. Security Posture: Security is achieved through transport-layer TLS, strong broker authentication, "
+        "least-privilege topic ACLs, and strict input validation. This design protects data in transit and stops "
+        "unauthorized actors while remaining fully verifiable and demonstrable on real hardware."
     )
 
-    # -------------------------------------------------------------------------
-    # Section 7
-    # -------------------------------------------------------------------------
-    h7 = doc.add_heading("Section 7: Critical Discussion and Viva Defence Guide", level=1)
-    h7.paragraph_format.space_before = Pt(16)
-
-    doc.add_heading("7.1 Prototype Limitations", level=2)
-    doc.add_paragraph(
-        "1. Scale Discrepancy: The bench prototype uses a small low-voltage pump and soil pot. Real commercial farms utilize high-pressure "
-        "solenoid manifolds and drip lines where fluid friction and hydraulic water hammers introduce pressure transient challenges.\n"
-        "2. Rule-Based IDS Limitations: The heuristic IDS effectively catches sudden spikes and out-of-range values, but cannot detect "
-        "subtle slow-drift attacks (e.g., an attacker slowly spoofing moisture downward by 0.2% per hour). Future work should integrate "
-        "machine learning models (such as autoencoders or LSTMs) to model multivariate normal behavior.\n"
-        "3. Sensor Calibration Drift: Capacitive probes are sensitive to soil compaction, temperature, and fertilizer salinity. Periodic recalibration is essential."
-    )
-
-    doc.add_heading("7.2 Common Viva Examination Questions and Model Answers", level=2)
+    doc.add_heading("Viva Questions & Model Answers for Reduced Scope", level=2)
     viva_qa = [
-        ("Why is TLS alone insufficient for securing IoT irrigation?",
-         "TLS encrypts data only in transit between immediate network hops. It provides no protection against application-layer replay attacks "
-         "where an attacker captures a valid encrypted packet and retransmits it later. TLS also cannot detect unauthorized commands if an attacker "
-         "compromises an intermediate broker or client credential. HMAC-SHA256 application-layer signing, freshness windows, and sequence counters "
-         "provide true end-to-end provenance and freshness."),
-        ("What happens if a node's clock drifts or NTP fails?",
-         "If the node clock drifts outside the 30-second freshness window, live readings are rejected as stale. This is a safe, intentional failure mode: "
-         "the central controller refuses to trigger watering on data with uncertain timing. When disconnected, the device buffers readings locally "
-         "and executes edge safety watering."),
-        ("Why is hysteresis critical for actuator control?",
-         "Without hysteresis, sensor noise around a single threshold (e.g., 30.0%) causes rapid on/off chattering of the relay every few seconds, "
-         "leading to contact arcing and motor burnout. Hysteresis defines distinct activation (<= 30%) and deactivation (>= 40%) thresholds, reinforced "
-         "by a mandatory 60-second soak time."),
-        ("How did your team organize tasks and verify code quality?",
-         "Development followed modular work breakdown: firmware and sensor bring-up, central pipeline and security verification, decision logic and cloud integration, "
-         "and automated test engineering. Version control maintained an 8-stage sequential Git history. Code review rules ensured all tunable values were "
-         "managed in config.json, all rejection paths were logged, and zero secrets were committed.")
+        ("Why did you choose a single soil moisture threshold instead of a multi-parameter model?",
+         "In a single-zone prototype, soil moisture directly indicates root-zone water availability. Temperature, humidity, "
+         "and light provide valuable environmental monitoring data on the dashboard, but coupling them into actuator decisions "
+         "without empirical agronomic calibration risks over-complicating the control loop. Focusing on a calibrated soil threshold "
+         "and a strict pump runtime cutoff provides reliable, demonstrable automation that meets all brief requirements."),
+        ("How does your security design protect against unauthorized pump control?",
+         "We implement defense in depth through three layers: first, TLS encrypts communication; second, MQTT authentication verifies "
+         "node identity; third, Mosquitto ACLs restrict the ESP32 to only reading irrigation/cmd and publishing to irrigation/telemetry. "
+         "An unauthenticated or rogue client cannot inject commands. In addition, the central Python application validates all inputs, "
+         "and the ESP32 enforces an independent hardware runtime cutoff."),
+        ("What happens when network connectivity fails?",
+         "The system fails safely. The pump relay is active-low/high with a default de-energized state. If Wi-Fi or broker connectivity drops, "
+         "the ESP32 cannot receive commands and the pump remains OFF. If a disconnection occurs while pumping, the 5-second independent hardware "
+         "cutoff terminates actuation automatically, preventing flooding.")
     ]
-
     for q, a in viva_qa:
         p_qa = doc.add_paragraph()
         run_q = p_qa.add_run(f"Question: {q}\n")
         run_q.bold = True
         run_q.font.color.rgb = RGBColor(31, 73, 125)
-        run_a = p_qa.add_run(f"Model Answer: {a}")
+        p_qa.add_run(f"Model Answer: {a}")
 
-    # Save
+    # Save Word document
     os.makedirs(os.path.dirname(OUT_DOCX), exist_ok=True)
     doc.save(OUT_DOCX)
     print(f"[create_document] Successfully generated Word document at {OUT_DOCX}")

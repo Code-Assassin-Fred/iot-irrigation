@@ -1,469 +1,233 @@
-"""Central processing pipeline for the IoT Smart Irrigation System.
+"""Central data processing and validation pipeline (Reduced Scope).
 
-Implements the strict 12-step processing sequence for every incoming message:
- 1. Receive and parse JSON (fail-safe; never crashes)
- 2. Authenticate sending device (registry, enabled flag, lockout check)
- 3. Verify cryptographic integrity (HMAC-SHA256)
- 4. Check timestamp freshness and sequence ordering (anti-replay)
- 5. Validate sensor readings (convert to engineering units, range checks, fault bits)
- 6. Detect abnormal behaviour (rate-of-change, stuck sensor)
- 7. Update device state (usable readings only)
- 8. Evaluate irrigation decision (multi-parameter / baseline)
- 9. Safety limit checks (reservoir, max run, soak)
-10. Authorise or reject pump activation
-11. Persist to storage (events, readings, decisions)
-12. Prepare cloud dashboard update payload
-
-Hard rule: Messages failing steps 2-4 are rejected, logged, and CANNOT influence decisions.
-Flagged readings from steps 5-6 are archived for auditing but excluded from decision inputs.
+Implements the simplified control loop:
+1. Receive: parse telemetry JSON from ESP32.
+2. Validate: check message structure and verify sensor readings are within physical ranges.
+   Rejects malformed or out-of-range data (Test T6).
+3. Decide: apply single soil moisture threshold (<30% start, 40% stop) via central.decision.
+4. Command: if irrigation is required, format a safe bounded pump-on command (<=5s).
+5. Record: save validated readings and pump actions.
+6. Report: forward validated readings and pump state to ThingsBoard.
 """
 
-from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import json
 import logging
 import time
-from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Optional
 
 from central.cfg import cfg
-from central import decision, ids, security, storage
+from central import decision, storage
 
 logger = logging.getLogger("central.pipeline")
 
 
 @dataclass
-class DeviceState:
-    device_id: str
-    last_boot: int = 0
-    last_seq: int = -1
-    last_seen: float = 0.0
-    recent_readings: Deque[Dict[str, float]] = field(default_factory=lambda: deque(maxlen=60))
-    lockout_until: float = 0.0
-    reject_times: Deque[float] = field(default_factory=lambda: deque(maxlen=100))
-    last_cmd_id: int = 0
-    last_pump_start: float = 0.0
-    pulses_last_hour: List[float] = field(default_factory=list)
-    watering_in_progress: bool = False
-    online: bool = False
-    security_flag: bool = False
+class ValidationResult:
+    is_valid: bool
+    reason: str
+    cleaned_data: Optional[Dict[str, Any]] = None
 
 
 @dataclass
-class Result:
+class PipelineResult:
     accepted: bool
-    usable: bool
-    events: List[Dict[str, Any]]
+    validation: ValidationResult
+    decision: Dict[str, Any]
     command: Optional[Dict[str, Any]] = None
-    dashboard_telemetry: Optional[Dict[str, Any]] = None
+    dashboard_payload: Optional[Dict[str, Any]] = None
 
 
-class Pipeline:
-    """The 12-step ingestion and decision pipeline."""
+def validate_telemetry(payload_raw: Any) -> ValidationResult:
+    """Validate telemetry message format and physical sensor ranges (Test T6)."""
+    # 1. Parse JSON
+    try:
+        if isinstance(payload_raw, dict):
+            data = payload_raw
+        elif isinstance(payload_raw, (bytes, bytearray)):
+            text = payload_raw.decode("utf-8")
+            data = json.loads(text)
+        else:
+            data = json.loads(str(payload_raw))
+        if not isinstance(data, dict):
+            return ValidationResult(is_valid=False, reason="Payload is not a valid JSON object")
+    except Exception as exc:
+        return ValidationResult(is_valid=False, reason=f"JSON parse error: {exc}")
+
+    # 2. Extract Soil Moisture (accept direct soil_pct or raw soil ADC)
+    soil_pct = None
+    if "soil_pct" in data:
+        try:
+            soil_pct = float(data["soil_pct"])
+        except (ValueError, TypeError):
+            return ValidationResult(is_valid=False, reason="Invalid soil_pct data type")
+    elif "soil" in data:
+        try:
+            soil_pct = cfg.soil_raw_to_pct(data["soil"])
+        except Exception:
+            return ValidationResult(is_valid=False, reason="Failed to convert raw soil ADC")
+    else:
+        return ValidationResult(is_valid=False, reason="Missing soil moisture field in telemetry")
+
+    # Range check on soil moisture (0.0 to 100.0%)
+    soil_limits = cfg.get("limits", "soil_pct", {"min": 0.0, "max": 100.0})
+    if soil_pct < soil_limits.get("min", 0.0) or soil_pct > soil_limits.get("max", 100.0):
+        return ValidationResult(
+            is_valid=False,
+            reason=f"Soil moisture {soil_pct:.1f}% out of acceptable range [{soil_limits.get('min')}, {soil_limits.get('max')}]"
+        )
+
+    # 3. Extract and range-check monitoring sensors (temperature, humidity, light)
+    temp_c = None
+    if "temp_c" in data:
+        try:
+            temp_c = float(data["temp_c"])
+            temp_limits = cfg.get("limits", "temp_c", {"min": -10.0, "max": 60.0})
+            if temp_c < temp_limits.get("min", -10.0) or temp_c > temp_limits.get("max", 60.0):
+                return ValidationResult(is_valid=False, reason=f"Temperature {temp_c:.1f}C out of range")
+        except (ValueError, TypeError):
+            return ValidationResult(is_valid=False, reason="Invalid temp_c data type")
+    elif "temp" in data:
+        temp_c = float(data["temp"]) / 10.0
+
+    hum_pct = None
+    if "hum_pct" in data:
+        try:
+            hum_pct = float(data["hum_pct"])
+            hum_limits = cfg.get("limits", "hum_pct", {"min": 0.0, "max": 100.0})
+            if hum_pct < hum_limits.get("min", 0.0) or hum_pct > hum_limits.get("max", 100.0):
+                return ValidationResult(is_valid=False, reason=f"Humidity {hum_pct:.1f}% out of range")
+        except (ValueError, TypeError):
+            return ValidationResult(is_valid=False, reason="Invalid hum_pct data type")
+    elif "hum" in data:
+        hum_pct = float(data["hum"]) / 10.0
+
+    lux = None
+    if "lux" in data:
+        try:
+            lux = float(data["lux"])
+        except (ValueError, TypeError):
+            pass
+    elif "ldr" in data:
+        try:
+            lux = float(data["ldr"])
+        except (ValueError, TypeError):
+            pass
+
+    pump_state = int(data.get("pump", 0))
+
+    cleaned = {
+        "dev": str(data.get("dev", "esp32-irrigation")),
+        "soil_pct": round(soil_pct, 1),
+        "temp_c": round(temp_c, 1) if temp_c is not None else 22.0,
+        "hum_pct": round(hum_pct, 1) if hum_pct is not None else 50.0,
+        "lux": round(lux, 1) if lux is not None else 500.0,
+        "pump": pump_state,
+        "ts": float(data.get("ts", time.time()))
+    }
+    return ValidationResult(is_valid=True, reason="Valid reading", cleaned_data=cleaned)
+
+
+class IrrigationPipeline:
+    """Central processing pipeline."""
 
     def __init__(self, db_path: Optional[str] = None):
         self.db_path = db_path
         storage.init_db(self.db_path)
-        self.device_states: Dict[str, DeviceState] = {}
-        self.sent_cmd_ids: Set[int] = set()
-        self._load_initial_states()
+        self.last_pump_activation = 0.0
+        self.current_pump_state = 0
 
-    def _load_initial_states(self) -> None:
-        """Hydrate states from database or registered devices list."""
-        db_states = storage.load_all_device_states(self.db_path)
-        for dev_id in cfg.device_ids(enabled_only=False):
-            st = db_states.get(dev_id, {})
-            self.device_states[dev_id] = DeviceState(
-                device_id=dev_id,
-                last_boot=st.get("last_boot", 0),
-                last_seq=st.get("last_seq", -1),
-                last_seen=st.get("last_seen", 0.0),
-                last_cmd_id=st.get("last_cmd_id", 0)
+    def process_telemetry(self, raw_payload: Any, now: Optional[float] = None) -> PipelineResult:
+        """Process an incoming telemetry message from the ESP32."""
+        current_time = now if now is not None else time.time()
+
+        # 1. Validate Input (Test T6)
+        val = validate_telemetry(raw_payload)
+        if not val.is_valid or not val.cleaned_data:
+            logger.warning("[INPUT VALIDATION REJECTED] %s", val.reason)
+            storage.insert_event({
+                "ts_detect": current_time,
+                "ts_msg": current_time,
+                "device": "esp32-irrigation",
+                "class": "INVALID_INPUT",
+                "action": "rejected",
+                "severity": 2,
+                "detail": val.reason
+            }, self.db_path)
+            return PipelineResult(
+                accepted=False,
+                validation=val,
+                decision={"action": "no_action", "reason": val.reason}
             )
 
-    def get_or_create_state(self, dev_id: str) -> DeviceState:
-        if dev_id not in self.device_states:
-            self.device_states[dev_id] = DeviceState(device_id=dev_id)
-        return self.device_states[dev_id]
+        data = val.cleaned_data
+        self.current_pump_state = data["pump"]
 
-    def _check_lockout_triggers(self, state: DeviceState, now: float) -> Optional[Dict[str, Any]]:
-        """Lock out a device if it triggers too many rejections within the window."""
-        max_rejects = int(cfg.get("ids", "lockout_rejects") or 5)
-        window = float(cfg.get("ids", "lockout_window_s") or 60.0)
-        dur = float(cfg.get("ids", "lockout_duration_s") or 300.0)
-
-        state.reject_times.append(now)
-        recent_rejects = [t for t in state.reject_times if now - t <= window]
-        if len(recent_rejects) >= max_rejects and state.lockout_until < now:
-            state.lockout_until = now + dur
-            state.security_flag = True
-            event = ids.make_event(
-                ts_detect=now,
-                ts_msg=None,
-                device=state.device_id,
-                class_name="UNKNOWN_DEVICE",
-                action="quarantine",
-                severity=3,
-                detail=f"Device quarantined for {dur}s after {len(recent_rejects)} rejects in {window}s"
-            )
-            storage.insert_event(event, self.db_path)
-            return event
-        return None
-
-    def process(self, raw_topic: str, raw_payload: Any, now: Optional[float] = None) -> Result:
-        """Process an incoming telemetry message through the 12-step pipeline."""
-        now = now if now is not None else time.time()
-        events: List[Dict[str, Any]] = []
-
-        # ---------------------------------------------------------------------
-        # Step 1: Receive and Parse
-        # ---------------------------------------------------------------------
-        try:
-            if isinstance(raw_payload, (bytes, bytearray)):
-                payload_str = raw_payload.decode("utf-8")
-            else:
-                payload_str = str(raw_payload)
-            msg = json.loads(payload_str)
-            if not isinstance(msg, dict):
-                raise ValueError("Payload must be a JSON object")
-        except Exception as exc:
-            ev = ids.make_event(
-                ts_detect=now,
-                ts_msg=None,
-                device=None,
-                class_name="TAMPERED_MESSAGE",
-                action="rejected",
-                severity=3,
-                detail=f"Malformed JSON payload: {exc}"
-            )
-            storage.insert_event(ev, self.db_path)
-            return Result(accepted=False, usable=False, events=[ev])
-
-        # ---------------------------------------------------------------------
-        # Step 2: Authenticate Device
-        # ---------------------------------------------------------------------
-        # Extract dev from topic: irrigation/<dev>/telemetry or events
-        topic_parts = raw_topic.split("/")
-        topic_dev = topic_parts[1] if len(topic_parts) >= 2 else ""
-        payload_dev = str(msg.get("dev", ""))
-
-        state = self.get_or_create_state(payload_dev)
-
-        # Check if already locked out
-        if state.lockout_until > now:
-            ev = ids.make_event(
-                ts_detect=now,
-                ts_msg=msg.get("ts"),
-                device=payload_dev,
-                class_name="UNKNOWN_DEVICE",
-                action="rejected",
-                severity=3,
-                detail=f"Device {payload_dev} is quarantined until {state.lockout_until:.0f}"
-            )
-            storage.insert_event(ev, self.db_path)
-            return Result(accepted=False, usable=False, events=[ev])
-
-        auth_events = ids.check_unknown_device(payload_dev, topic_dev, cfg, ts_detect=now, ts_msg=msg.get("ts"))
-        if auth_events:
-            for ev in auth_events:
-                storage.insert_event(ev, self.db_path)
-            self._check_lockout_triggers(state, now)
-            return Result(accepted=False, usable=False, events=auth_events)
-
-        # ---------------------------------------------------------------------
-        # Step 3: Verify Cryptographic Integrity (HMAC-SHA256)
-        # ---------------------------------------------------------------------
-        key = cfg.load_device_key(payload_dev)
-        if not key or not security.verify(key, msg):
-            ev = ids.make_event(
-                ts_detect=now,
-                ts_msg=msg.get("ts"),
-                device=payload_dev,
-                class_name="TAMPERED_MESSAGE",
-                action="rejected",
-                severity=3,
-                detail="HMAC verification failed"
-            )
-            storage.insert_event(ev, self.db_path)
-            lockout_ev = self._check_lockout_triggers(state, now)
-            if lockout_ev:
-                events.append(lockout_ev)
-            events.append(ev)
-            return Result(accepted=False, usable=False, events=events)
-
-        # ---------------------------------------------------------------------
-        # Step 4: Check Timestamp Freshness and Sequence Monotonicity
-        # ---------------------------------------------------------------------
-        fresh_win = int(cfg.get("timing", "freshness_window_s") or 30)
-        buf_win = int(cfg.get("timing", "buffered_window_s") or 3600)
-        fresh_ok, reason = security.check_fresh_and_ordered(
-            state.last_boot, state.last_seq, msg, now, fresh_win, buf_win
+        # 2. Decision Logic (Test T2)
+        dec = decision.evaluate_decision(
+            soil_pct=data["soil_pct"],
+            current_pump_state=self.current_pump_state
         )
 
-        if not fresh_ok:
-            ev = ids.make_event(
-                ts_detect=now,
-                ts_msg=msg.get("ts"),
-                device=payload_dev,
-                class_name="REPLAY",
-                action="rejected",
-                severity=3,
-                detail=f"Anti-replay check failed: {reason} (boot={msg.get('boot')}, seq={msg.get('seq')}, ts={msg.get('ts')})"
-            )
-            storage.insert_event(ev, self.db_path)
-            lockout_ev = self._check_lockout_triggers(state, now)
-            if lockout_ev:
-                events.append(lockout_ev)
-            events.append(ev)
-            return Result(accepted=False, usable=False, events=events)
-
-        # Passed steps 2-4: Message is formally accepted
-        state.last_boot = int(msg["boot"])
-        state.last_seq = int(msg["seq"])
-        state.last_seen = now
-        state.online = True
-
-        # ---------------------------------------------------------------------
-        # Step 5: Validate Sensor Values
-        # ---------------------------------------------------------------------
-        raw_soil = msg.get("soil", 0)
-        soil_pct = cfg.soil_raw_to_pct(raw_soil)
-        temp_c = float(msg.get("temp", 0)) / 10.0
-        hum_pct = float(msg.get("hum", 0)) / 10.0
-        lux = float(msg.get("lux", 0))
-        lvl_mm = float(msg.get("lvl", 0))
-        raw_flags = int(msg.get("flags", 0))
-
-        engineering_readings = {
-            "soil_pct": soil_pct,
-            "temp_c": temp_c,
-            "hum_pct": hum_pct,
-            "lux": lux,
-            "lvl_mm": lvl_mm,
-            "ts": float(msg["ts"])
-        }
-
-        limits = cfg.get("limits") or {}
-        val_events = ids.check_abnormal_value(
-            engineering_readings, limits, raw_flags=raw_flags,
-            ts_detect=now, ts_msg=msg["ts"], device=payload_dev
-        )
-        for ev in val_events:
-            storage.insert_event(ev, self.db_path)
-            events.append(ev)
-
-        # ---------------------------------------------------------------------
-        # Step 6: Detect Abnormal Behaviour (Rate-of-change & Stuck sensor)
-        # ---------------------------------------------------------------------
-        rate_limits = cfg.get("rate_limits_per_min") or {}
-        pump_recently = (now - state.last_pump_start) < 60.0
-
-        if state.recent_readings:
-            prev_reading = state.recent_readings[-1]
-            elapsed_min = (engineering_readings["ts"] - prev_reading.get("ts", engineering_readings["ts"])) / 60.0
-            if elapsed_min <= 0:
-                elapsed_min = float(cfg.get("timing", "report_interval_s") or 10.0) / 60.0
-            roc_events = ids.check_rate_of_change(
-                engineering_readings, prev_reading, elapsed_min, rate_limits,
-                pump_recently_active=pump_recently, ts_detect=now, ts_msg=msg["ts"], device=payload_dev
-            )
-            for ev in roc_events:
-                storage.insert_event(ev, self.db_path)
-                events.append(ev)
-
-        # Stuck sensor check
-        stuck_samples = int(cfg.get("stuck_samples") or 30)
-        stuck_events = ids.check_stuck_sensor(
-            list(state.recent_readings) + [engineering_readings],
-            stuck_samples=stuck_samples, ts_detect=now, device=payload_dev
-        )
-        for ev in stuck_events:
-            storage.insert_event(ev, self.db_path)
-            events.append(ev)
-
-        # Determine data usability
-        usable = (len(events) == 0) and (int(msg.get("buf", 0)) == 0)
-        if not usable:
-            state.security_flag = True
-
-        # ---------------------------------------------------------------------
-        # Step 7: Update Environmental State
-        # ---------------------------------------------------------------------
-        if usable:
-            state.recent_readings.append(engineering_readings)
-            state.security_flag = False
-
-        # ---------------------------------------------------------------------
-        # Step 8-10: Irrigation Evaluation, Safety Check, Authorise Command
-        # ---------------------------------------------------------------------
-        cmd_dict: Optional[Dict[str, Any]] = None
-        dec_result: Dict[str, Any] = {"action": "no_action", "dur": 0, "reason": "buffered_data" if msg.get("buf") else "flagged_data"}
-
-        if int(msg.get("buf", 0)) == 0:  # Buffered messages never trigger pump
-            dec_result = decision.evaluate(
-                readings=engineering_readings if usable else {},
-                now=now,
-                last_pump_start=state.last_pump_start,
-                pulses_last_hour=state.pulses_last_hour,
-                watering_in_progress=state.watering_in_progress,
-                recent_readings=list(state.recent_readings),
-                security_flag=state.security_flag,
-                is_locked_out=(state.lockout_until > now)
+        cmd = None
+        if dec["action"] == "pump_on":
+            duration = min(int(dec["dur"]), int(cfg.get("pump", "max_runtime_s", 5)))
+            cmd = {
+                "cmd": "pump_on",
+                "dur": duration
+            }
+            self.last_pump_activation = current_time
+            self.current_pump_state = 1
+            storage.insert_pump_event(
+                ts=current_time,
+                device=data["dev"],
+                cmd="pump_on",
+                dur_s=duration,
+                volume_ml_est=duration * float(cfg.get("pump", "flow_ml_per_s", 2.0)),
+                source="central_decision",
+                db_path=self.db_path
             )
 
-            state.watering_in_progress = dec_result.get("watering_in_progress", False)
-
-            if dec_result["action"] == "pump_on":
-                dur = int(dec_result["dur"])
-                cmd_key = cfg.load_cmd_key(payload_dev)
-                cid = storage.get_next_cmd_id(self.db_path)
-                cmd_dict = {
-                    "v": 1,
-                    "dev": payload_dev,
-                    "cid": cid,
-                    "ts": int(now),
-                    "cmd": "pump_on",
-                    "dur": dur
-                }
-                if cmd_key:
-                    cmd_dict["mac"] = security.cmd_sign(cmd_key, cmd_dict)
-                self.sent_cmd_ids.add(cid)
-                state.last_cmd_id = cid
-                state.last_pump_start = now
-                state.pulses_last_hour.append(now)
-
-                flow_rate = float(cfg.get("pump", "flow_ml_per_s") or 2.0)
-                storage.insert_pump_event(
-                    ts=now,
-                    device=payload_dev,
-                    cmd="pump_on",
-                    dur_s=dur,
-                    volume_ml_est=dur * flow_rate,
-                    source="central",
-                    db_path=self.db_path
-                )
-
-        # ---------------------------------------------------------------------
-        # Step 11: Record
-        # ---------------------------------------------------------------------
+        # 3. Store Validated Reading
         storage.insert_reading(
-            ts=engineering_readings["ts"],
-            device=payload_dev,
-            soil_pct=soil_pct,
-            temp_c=temp_c,
-            hum_pct=hum_pct,
-            lux=lux,
-            lvl_mm=lvl_mm,
-            usable=1 if usable else 0,
+            ts=data["ts"],
+            device=data["dev"],
+            soil_pct=data["soil_pct"],
+            temp_c=data["temp_c"],
+            hum_pct=data["hum_pct"],
+            lux=data["lux"],
+            lvl_mm=0.0,
+            usable=1,
             db_path=self.db_path
         )
         storage.insert_decision(
-            ts=now,
-            device=payload_dev,
-            mode=cfg.get("decision", "mode") or "multi",
-            action=dec_result["action"],
-            reason=dec_result["reason"],
-            db_path=self.db_path
-        )
-        storage.save_device_state(
-            device=payload_dev,
-            last_boot=state.last_boot,
-            last_seq=state.last_seq,
-            last_seen=state.last_seen,
-            last_cmd_id=state.last_cmd_id,
+            ts=current_time,
+            device=data["dev"],
+            mode="single_threshold",
+            action=dec["action"],
+            reason=dec["reason"],
             db_path=self.db_path
         )
 
-        # ---------------------------------------------------------------------
-        # Step 12: Prepare Cloud Dashboard Telemetry Payload
-        # ---------------------------------------------------------------------
-        dashboard_telemetry = {
-            "soil_pct": round(soil_pct, 1),
-            "temp_c": round(temp_c, 1),
-            "hum_pct": round(hum_pct, 1),
-            "lux": round(lux, 1),
-            "lvl_mm": round(lvl_mm, 1),
-            "pump_on": 1 if cmd_dict else 0,
-            "last_decision": dec_result["action"],
-            "alert_count": len(events),
-            "last_alert": events[-1]["class"] if events else ""
+        # 4. Prepare Cloud Dashboard Telemetry (Test T5)
+        dashboard_data = {
+            "soil_pct": data["soil_pct"],
+            "temp_c": data["temp_c"],
+            "hum_pct": data["hum_pct"],
+            "lux": data["lux"],
+            "pump_status": 1 if cmd else self.current_pump_state,
+            "decision": dec["action"],
+            "status": "normal"
         }
 
-        return Result(
+        return PipelineResult(
             accepted=True,
-            usable=usable,
-            events=events,
-            command=cmd_dict,
-            dashboard_telemetry=dashboard_telemetry
+            validation=val,
+            decision=dec,
+            command=cmd,
+            dashboard_payload=dashboard_data
         )
 
-    def process_cmd(self, raw_topic: str, raw_payload: Any, now: Optional[float] = None) -> List[Dict[str, Any]]:
-        """Verify command messages seen on the cmd topic to catch unauthorised commands."""
-        now = now if now is not None else time.time()
-        events = []
-        try:
-            if isinstance(raw_payload, (bytes, bytearray)):
-                payload_str = raw_payload.decode("utf-8")
-            else:
-                payload_str = str(raw_payload)
-            msg = json.loads(payload_str)
-            cid = int(msg.get("cid", 0))
-            dev = str(msg.get("dev", ""))
 
-            cmd_key = cfg.load_cmd_key(dev)
-            mac_valid = security.cmd_verify(cmd_key, msg) if cmd_key else False
-
-            if cid not in self.sent_cmd_ids or not mac_valid:
-                ev = ids.make_event(
-                    ts_detect=now,
-                    ts_msg=msg.get("ts"),
-                    device=dev,
-                    class_name="UNAUTHORISED_COMMAND",
-                    action="rejected",
-                    severity=3,
-                    detail=f"Unauthorised command detected: cid={cid}, mac_valid={mac_valid}"
-                )
-                storage.insert_event(ev, self.db_path)
-                events.append(ev)
-        except Exception as exc:
-            ev = ids.make_event(
-                ts_detect=now,
-                ts_msg=None,
-                device=None,
-                class_name="UNAUTHORISED_COMMAND",
-                action="rejected",
-                severity=3,
-                detail=f"Malformed command payload: {exc}"
-            )
-            storage.insert_event(ev, self.db_path)
-            events.append(ev)
-        return events
-
-    def process_ack(self, raw_topic: str, raw_payload: Any, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
-        """Process pump command acks from devices."""
-        now = now if now is not None else time.time()
-        try:
-            if isinstance(raw_payload, (bytes, bytearray)):
-                payload_str = raw_payload.decode("utf-8")
-            else:
-                payload_str = str(raw_payload)
-            msg = json.loads(payload_str)
-            dev = str(msg.get("dev", ""))
-            key = cfg.load_device_key(dev)
-            if key and security.ack_verify(key, msg):
-                result_code = int(msg.get("result", 0))
-                logger.info("Device %s acked command cid=%s with result=%d", dev, msg.get("cid"), result_code)
-                return msg
-            else:
-                ev = ids.make_event(
-                    ts_detect=now,
-                    ts_msg=msg.get("ts"),
-                    device=dev,
-                    class_name="TAMPERED_MESSAGE",
-                    action="rejected",
-                    severity=3,
-                    detail="Invalid MAC on ack message"
-                )
-                storage.insert_event(ev, self.db_path)
-        except Exception as exc:
-            logger.error("Failed to parse ack payload: %s", exc)
-        return None
+# Backward compatibility alias
+Pipeline = IrrigationPipeline

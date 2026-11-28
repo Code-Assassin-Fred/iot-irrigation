@@ -1,20 +1,21 @@
-"""Tests for configuration loader (U16)."""
+"""Tests for configuration loader (Reduced Scope)."""
 
 import pytest
 from central.cfg import cfg
 
 
 def test_all_required_keys_present():
-    assert cfg.get("topics", "telemetry") == "irrigation/{dev}/telemetry"
+    assert cfg.get("topics", "telemetry") == "irrigation/telemetry"
+    assert cfg.get("topics", "cmd") == "irrigation/cmd"
     assert cfg.get("timing", "report_interval_s") == 10
-    assert cfg.get("limits", "soil_pct")["max"] == 100
-    assert cfg.get("pump", "max_run_s") == 5
+    assert cfg.get("limits", "soil_pct")["max"] == 100.0
+    assert cfg.get("pump", "max_runtime_s") == 5
 
 
 def test_device_registry():
     devs = cfg.devices()
     assert len(devs) >= 1
-    assert cfg.is_device_registered("dev-001") is True
+    assert cfg.is_device_registered("esp32-irrigation") is True
     assert cfg.is_device_registered("non-existent-device") is False
 
 

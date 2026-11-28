@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Generate firmware/include/config_generated.h from config/config.json.
-
-Usage:  python tools/gen_config.py
-"""
+"""Generate firmware/include/config_generated.h from config/config.json."""
 
 import json
 import os
-import sys
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_PATH = os.path.join(BASE, "config", "config.json")
@@ -14,7 +10,7 @@ OUT_PATH = os.path.join(BASE, "firmware", "include", "config_generated.h")
 
 
 def main():
-    with open(CONFIG_PATH, "r") as f:
+    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
         cfg = json.load(f)
 
     lines = [
@@ -42,9 +38,9 @@ def main():
 
     # Timing
     timing = cfg.get("timing", {})
-    for key, val in timing.items():
-        lines.append(f"#define {key.upper()} {val}")
-    lines.append(f"#define REPORT_INTERVAL_MS ({timing.get('report_interval_s', 10)} * 1000UL)")
+    interval_s = timing.get("report_interval_s", 10)
+    lines.append(f"#define REPORT_INTERVAL_S {interval_s}")
+    lines.append(f"#define REPORT_INTERVAL_MS ({interval_s} * 1000UL)")
     lines.append("")
 
     # Soil calibration
@@ -53,35 +49,29 @@ def main():
     lines.append(f"#define SOIL_WATER_RAW {soil.get('water_raw', 1200)}")
     lines.append("")
 
-    # Sensor limits
-    limits = cfg.get("limits", {})
-    for sensor, bounds in limits.items():
-        name = sensor.upper()
-        lines.append(f"#define LIMIT_{name}_MIN {bounds['min']}")
-        lines.append(f"#define LIMIT_{name}_MAX {bounds['max']}")
+    # Decision thresholds
+    decision = cfg.get("decision", {})
+    lines.append(f"#define SOIL_DRY_THRESHOLD_PCT {decision.get('soil_dry_threshold_pct', 30.0)}")
+    lines.append(f"#define SOIL_WET_TARGET_PCT    {decision.get('soil_wet_target_pct', 40.0)}")
+    lines.append(f"#define PUMP_PULSE_DURATION_S  {decision.get('pulse_duration_s', 3)}")
     lines.append("")
 
     # Pump safety
     pump = cfg.get("pump", {})
-    lines.append(f"#define PUMP_MAX_RUN_S  {pump.get('max_run_s', 5)}")
-    lines.append(f"#define PUMP_MIN_SOAK_S {pump.get('min_soak_s', 60)}")
-    lines.append(f"#define PUMP_MAX_RUN_MS (PUMP_MAX_RUN_S * 1000UL)")
-    lines.append(f"#define PUMP_MIN_SOAK_MS (PUMP_MIN_SOAK_S * 1000UL)")
+    max_run_s = pump.get("max_runtime_s", 5)
+    lines.append(f"#define PUMP_MAX_RUNTIME_S  {max_run_s}")
+    lines.append(f"#define PUMP_MAX_RUNTIME_MS ({max_run_s} * 1000UL)")
     lines.append("")
 
-    # Decision thresholds
-    decision = cfg.get("decision", {})
-    for key, val in decision.items():
-        if isinstance(val, (int, float)):
-            lines.append(f"#define DECISION_{key.upper()} {val}")
-    lines.append("")
-
-    # Command freshness
-    lines.append(f"#define CMD_FRESHNESS_S {timing.get('cmd_freshness_s', 15)}")
+    # Topics
+    topics = cfg.get("topics", {})
+    lines.append(f'#define TOPIC_TELEMETRY "{topics.get("telemetry", "irrigation/telemetry")}"')
+    lines.append(f'#define TOPIC_CMD       "{topics.get("cmd", "irrigation/cmd")}"')
+    lines.append(f'#define TOPIC_STATUS    "{topics.get("status", "irrigation/status")}"')
     lines.append("")
 
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
-    with open(OUT_PATH, "w") as f:
+    with open(OUT_PATH, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
     print(f"[gen_config] Wrote {OUT_PATH}")
